@@ -6,17 +6,6 @@
 #
 #
 
-# functie om vergelijken met NA mogelijk te maken
-# LET OP: de naam is ietwat verwarrend; de werking is juist NIET gelijk aan identical()
-# identical() geeft één T/F, NA.identical geeft een lijst, zoals is.na() (zodat dit gecombineerd kan worden met andere selecties)
-NA.identical = function (vect, cmp) {
-  if (is.na(cmp)) {
-    return(is.na(vect))
-  } else {
-    return(vect == cmp)
-  }
-}
-
 # standaardwaardes opmaak, mochten deze missen
 opmaak.default = read.table(text='"type" "waarde"
 "1" "titel_size" "14"
@@ -342,7 +331,7 @@ MakeExcel = function (results, var_labels, col.design, subset, subset.val, subse
         vals = as.character(data.var$val[data.var$col.index == j & data.var$val %in% rownames(output)])
         output[vals,j] = data.var$perc.weighted[data.var$col.index == j & data.var$val %in% rownames(output)]
         if (!is.null(algemeen$weergave) && algemeen$weergave == "n")
-          output[vals,j] = data.var$n[data.var$col.index == j & data.var$val %in% rownames(output)]
+          output[vals,j] = data.var$n.unweighted[data.var$col.index == j & data.var$val %in% rownames(output)]
         
         # onderdrukking toepassen
         # onderdrukking toepassen op basis van vooraf berekende suppression-kolom
