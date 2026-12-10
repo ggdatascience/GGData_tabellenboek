@@ -6,17 +6,6 @@
 #
 #
 
-# functie om vergelijken met NA mogelijk te maken
-# LET OP: de naam is ietwat verwarrend; de werking is juist NIET gelijk aan identical()
-# identical() geeft één T/F, NA.identical geeft een lijst, zoals is.na() (zodat dit gecombineerd kan worden met andere selecties)
-NA.identical = function (vect, cmp) {
-  if (is.na(cmp)) {
-    return(is.na(vect))
-  } else {
-    return(vect == cmp)
-  }
-}
-
 # standaardwaardes opmaak, mochten deze missen
 opmaak.default = read.table(text='"type" "waarde"
 "1" "titel_size" "14"

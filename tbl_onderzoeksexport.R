@@ -38,7 +38,7 @@ log.save = T
     stop("Geen resultaten gevonden voor dit configuratiebestand. Voer eerst tbl_maken.R uit.")
   }
   
-  sheets = c("datasets", "onderdelen", "labelcorrectie")
+  sheets = c("datasets", "onderdelen", "labelcorrectie", "crossings", "standaardisatie")
   for (sheet in sheets) {
     tmp = read.xlsx(config.file, sheet=sheet)
     if (ncol(tmp) == 1) tmp = tmp[[1]]
@@ -49,6 +49,78 @@ log.save = T
   results = read.csv(sprintf("resultaten_csv/results_%s.csv", basename(config.file)), fileEncoding="UTF-8")
   var_labels = read.csv(sprintf("resultaten_csv/varlabels_%s.csv", basename(config.file)), fileEncoding="UTF-8")
   kolom_opbouw = read.csv(sprintf("resultaten_csv/settings_%s.csv", basename(config.file)), fileEncoding="UTF-8")
+  
+  # standaardisatie?
+  if (nrow(standaardisatie) > 0) {
+    if (any(!standaardisatie$crossing %in% crossings)) {
+      msg("Fout bij het inlezen van de standaardisatieconfiguratie: de variabele(n) %s zijn geen crossings.",
+          str_c(setdiff(standaardisatie$crossing, crossings), collapse=", "), level=ERR)
+    }
+    
+    # toegestane waarden in de kolom waarde zijn volledige labelmatches, of waardematches
+    standaardisatie$val = str_extract(standaardisatie$waarde, "\\d+")
+    standaardisatie$val[is.na(standaardisatie$val)] = sapply(which(is.na(standaardisatie$val)), \(r) {
+      as.numeric(var_labels$val[var_labels$var == standaardisatie$crossing[r] & var_labels$label == standaardisatie$waarde[r]])
+    }) %>% unlist()
+    standaardisatie$n = standaardisatie$populatie
+    standaardisatie$n[standaardisatie$n == "subset"] = -1
+    standaardisatie$n = as.numeric(standaardisatie$n)
+    
+    if (any(is.na(standaardisatie$val)) || any(is.na(standaardisatie$n))) {
+      msg("Fout bij het inlezen van de standaardisatieconfiguratie: Er is een onjuiste waarde of populatie opgegeven in rij(en) %s.",
+          str_c(which(is.na(standaardisatie$val) | is.na(standaardisatie$n)), collapse=", "), level=ERR)
+    }
+    
+    # zijn er gestandaardiseerde resultaten beschikbaar?
+    if (file.exists(sprintf("resultaten_csv/results_std_%s.csv", basename(config.file)))) {
+      results = read.csv(sprintf("resultaten_csv/results_std_%s.csv", basename(config.file)), fileEncoding="UTF-8")
+    } else {
+      # subsetmatches is nodig voor standardize_results()
+      if (any(!is.na(kolom_opbouw$subset))) {
+        leadingsubset = kolom_opbouw$subset[which(!is.na(kolom_opbouw$subset))[1]]
+        leadingcol = min(kolom_opbouw$col.index[which(!is.na(kolom_opbouw$subset))[1]])
+        
+        labels_possible = var_labels[var_labels$var == leadingsubset & var_labels$val != "var",]
+        subsetvals = setNames(labels_possible$val, labels_possible$label)
+        
+        if (sum(!is.na(unique(kolom_opbouw$subset))) > 1) {
+          # bij meer dan één subset de tweede af laten hangen van de eerste
+          possiblesubsets = unique(kolom_opbouw$subset[which(!is.na(kolom_opbouw$subset) & kolom_opbouw$subset != leadingsubset)])
+          
+          subsetmatches = matrix(nrow=length(subsetvals), ncol=length(possiblesubsets)+1)
+          colnames(subsetmatches) = c(leadingsubset, possiblesubsets)
+          subsetmatches[,1] = subsetvals
+          rownames(subsetmatches) = names(subsetvals)
+          
+          # mogelijke matches doorlopen
+          for (s in 1:length(subsetvals)) {
+            for (p in 1:length(possiblesubsets)) {
+              matches = as.numeric(unique(data[[possiblesubsets[p]]][data[[leadingsubset]] == subsetvals[s]]))
+              matches = matches[!is.na(matches)]
+              
+              if (length(matches) > 1) {
+                msg("Let op: aanvullende subset %s heeft %d mogelijkheden in de dataset: %s. Dit is niet mogelijk voor berekening; enkel eerste optie gebruikt.",
+                    possiblesubsets[p], length(matches), str_c(matches, collapse=", "), level=WARN)
+                matches = matches[1]
+              } else if (length(matches) == 0) {
+                matches = NA
+              }
+              
+              subsetmatches[s,p+1] = matches
+            }
+          }
+        } else {
+          subsetmatches = matrix(subsetvals, ncol=1)
+          colnames(subsetmatches) = leadingsubset
+          rownames(subsetmatches) = names(subsetvals)
+        }
+      } else {
+        subsetmatches = NULL
+      }
+      
+      results = standardize_results(results, kolom_opbouw, standaardisatie)
+    }
+  }
   
   # labels toevoegen
   results = results %>%

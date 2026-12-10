@@ -94,6 +94,17 @@ identical.enough = function (x, y) {
   return(is.identical)
 }
 
+# functie om vergelijken met NA mogelijk te maken
+# LET OP: de naam is ietwat verwarrend; de werking is juist NIET gelijk aan identical()
+# identical() geeft één T/F, NA.identical geeft een lijst, zoals is.na() (zodat dit gecombineerd kan worden met andere selecties)
+NA.identical = function (vect, cmp) {
+  if (is.na(cmp)) {
+    return(is.na(vect))
+  } else {
+    return(vect == cmp)
+  }
+}
+
 # bepaal welke rijen meegeteld/getoond moeten worden op basis van dichotoom regels
 add_dichotoom_flags = function (results, dichotoom, niet_dichotoom, algemeen) {
   if (!"val" %in% colnames(results)) {
@@ -299,7 +310,7 @@ add_suppression_flags <- function(results, algemeen, indeling_rijen) {
 standardize_results = function (results, col.design, std) {
   if (!any(col.design$standardize)) return(results)
   
-  msg("Start herberekenen resultaten o.b.v standaardisatie.", level=DEBUG)
+  msg("Start herberekenen resultaten o.b.v standaardisatie.", level=MSG)
   
   results$perc.weighted.old = results$perc.weighted
   
@@ -321,7 +332,9 @@ standardize_results = function (results, col.design, std) {
     }
   }
   
-  msg("Herberekening afgerond. %d waarden opnieuw berekend.", sum(results$std.calc))
+  msg("Herberekening afgerond. %d waarden opnieuw berekend.", sum(results$std.calc), level=MSG)
+  
+  return(results)
 }
 
 # daadwerkelijke herberekening van de resultaten
@@ -333,7 +346,12 @@ standardize_results_subset = function (results, col.design, subset, subset.val, 
     # dit is het makkelijkste te doen door de eerste kolom te nemen waarin deze crossing wordt weergegeven
     col.index = which(col.design$crossing == std$crossing[i] & col.design$crossing.val == std$crossing.val[i] & !col.design$internal) |>
       first()
-    std$n[i] = n_resp$n[which(n_resp$col == col.index & n_resp$crossing == std$crossing[i] & n_resp$subset == subset.val)]
+    
+    if (length(which(n_resp$col == col.index & n_resp$crossing == std$crossing[i] & n_resp$subset == subset.val)) == 0) {
+      std$n[i] = 0
+    } else {
+      std$n[i] = n_resp$n[which(n_resp$col == col.index & n_resp$crossing == std$crossing[i] & n_resp$subset == subset.val)]
+    }
   }
   
   subset.name = names(subset.val)
@@ -342,7 +360,7 @@ standardize_results_subset = function (results, col.design, subset, subset.val, 
   for (i in which(col.design$standardize)) {
     if (!col.design$standardize[i]) next
     
-    printf("Kolomverwerking voor kolom %d", i)
+    msg("Kolom %d wordt gestandaardiseerd.", i, level=DEBUG)
     
     subset.col = NA
     if (!is.na(col.design$subset[i])) {
@@ -360,9 +378,9 @@ standardize_results_subset = function (results, col.design, subset, subset.val, 
     for (c in col.total) {
       # het trucje is vrij makkelijk, alleen het terugvinden van de data is ingewikkeld
       # we willen [perc crossing1] * [gewenste n1] + [perc crossing2] * [gewenste n2] + ... / [totaal gewenste n] doen
-      printf("  Totaalkolom voor subset %s (%s), jaar %d: was %.2f", results$subset[c], results$subset.val[c], results$year[c], results$perc.weighted[c])
       
       base_data = results[which(selection & results$var == results$var[c] & results$val == results$val[c] & !is.na(results$crossing)),]
+      if (nrow(base_data) == 0) next # 0 gestandaardiseerd is nog steeds 0
       base_data = merge(base_data, std, by=c("crossing", "crossing.val"), all.y=T)
       # missende waardes zijn niet aanwezig in results; hiervoor kunnen we 0 aannemen als percentage, want 0*n = 0
       base_data$perc.weighted[is.na(base_data$perc.weighted)] = 0
@@ -374,10 +392,9 @@ standardize_results_subset = function (results, col.design, subset, subset.val, 
       # significantie moeten we opnieuw berekenen na afloop
       results$sign[c] = NA
       results$std.calc[c] = T
-      printf("  > Nieuwe berekening: %s / %s = %.1f",
-             str_c(paste0("[", base_data$perc.weighted, " (perc) * ", base_data$n, " (n) =] ", base_data$n.std, " (n.std voor ", base_data$crossing, " - ", base_data$crossing.val, ")"), collapse=" + "),
-             str_c(paste0(base_data$n, " (", base_data$crossing, " - ", base_data$crossing.val, ")"), collapse=" + "),
-             results$perc.weighted[c])
+      
+      msg("Totaalkolom variabele %s voor subset %s (%s), jaar %d: was %.2f, nu %.2f", results$var[c], results$subset[c], results$subset.val[c], results$year[c],
+          results$perc.weighted.old[c], results$perc.weighted[c], level=DEBUG)
     }
   }
   
@@ -425,7 +442,16 @@ standardize_results_subset = function (results, col.design, subset, subset.val, 
         n_neg = against_row$n.pop.std - n_pos
       }
       
-      test = chisq.test(matrix(c(base_data$n.std[r], base_data$n.pop.std[r] - base_data$n.std[r], n_pos, n_neg), nrow=2, ncol=2))
+      crosstable = matrix(c(base_data$n.std[r], base_data$n.pop.std[r] - base_data$n.std[r], n_pos, n_neg), nrow=2, ncol=2)
+      if (any(is.na(crosstable))) next # testen op lege data is nogal zinloos
+      
+      tryCatch({
+        test = chisq.test(crosstable)
+        results$sign[which(NA.identical(results$dataset, base_data$dataset[r]) & NA.identical(results$subset, base_data$subset[r]) &
+                       NA.identical(results$subset.val, base_data$subset.val[r]) & NA.identical(results$year, base_data$year[r]) &
+                       is.na(results$crossing) & results$var == base_data$var[r] & results$val == base_data$val[r] &
+                       NA.identical(results$sign.vs, base_data$sign.vs[r]) & is.na(results$sign))] = test$p.value
+      }, error=\(x) { browser() })
     }
   }
   

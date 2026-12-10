@@ -722,7 +722,7 @@ log.save = T
     standaardisatie$val = str_extract(standaardisatie$waarde, "\\d+")
     standaardisatie$val[is.na(standaardisatie$val)] = sapply(which(is.na(standaardisatie$val)), \(r) {
       as.numeric(var_labels$val[var_labels$var == standaardisatie$crossing[r] & var_labels$label == standaardisatie$waarde[r]])
-    })
+    }) %>% unlist()
     standaardisatie$n = standaardisatie$populatie
     standaardisatie$n[standaardisatie$n == "subset"] = -1
     standaardisatie$n = as.numeric(standaardisatie$n)
@@ -1124,11 +1124,41 @@ log.save = T
   results = add_suppression_flags(results, algemeen, indeling_rijen)
   
   # Herberekenen o.b.v. standaardisatie? Zo ja; uitvoeren voor multiple testing correction.
-  results$std.calc = F
-  results$n.pop.std = NA
-  results$n.std = NA
-  
-  results = standardize_results(results, kolom_opbouw, standaardisatie)
+  if (any(kolom_opbouw$standardize)) {
+    # Resultaten gecached?
+    if (file.exists(sprintf("resultaten_csv/results_std_%s.csv", basename(config.file))) &&
+        file.exists(sprintf("resultaten_csv/std_%s.csv", basename(config.file)))) {
+      std.prev = read.csv(sprintf("resultaten_csv/std_%s.csv", basename(config.file)), fileEncoding="UTF-8")
+      # bij het opslaan van de standaardisatie kan $val per ongeluk van type wisselen; die matchen we even aan elkaar
+      std.prev$val = as.character(std.prev$val)
+      
+      if (identical.enough(standaardisatie, std.prev)) {
+        msg("Er zijn kolommen die gestandaardiseerd moeten worden: %s - resultaten worden geladen uit cache.", str_c(which(kolom_opbouw$standardize), collapse=", "))
+        results = read.csv(sprintf("resultaten_csv/results_std_%s.csv", basename(config.file)), fileEncoding="UTF-8")
+      } else {
+        msg("Er zijn kolommen die gestandaardiseerd moeten worden: %s - start berekening.", str_c(which(kolom_opbouw$standardize), collapse=", "))
+        results$std.calc = F
+        results$n.pop.std = NA
+        results$n.std = NA
+        
+        results = standardize_results(results, kolom_opbouw, standaardisatie)
+        write.csv(results, sprintf("resultaten_csv/results_std_%s.csv", basename(config.file)),
+                  fileEncoding = "UTF-8", row.names = F)
+        write.csv(standaardisatie, sprintf("resultaten_csv/std_%s.csv", basename(config.file)),
+                  fileEncoding = "UTF-8", row.names = F)
+      }
+    } else {
+      # geen cache, herberekenen
+      msg("Er zijn kolommen die gestandaardiseerd moeten worden: %s - start berekening.", str_c(which(kolom_opbouw$standardize), collapse=", "))
+      results$std.calc = F
+      results$n.pop.std = NA
+      results$n.std = NA
+      
+      results = standardize_results(results, kolom_opbouw, standaardisatie)
+      write.csv(results, sprintf("resultaten_csv/results_std_%s.csv", basename(config.file)),
+                fileEncoding = "UTF-8", row.names = F)
+    }
+  }
 
   mtc_method <- if ("multiple_testing_correction" %in% colnames(algemeen)) as.character(algemeen$multiple_testing_correction) else NA_character_
   base_alpha <- if ("confidence_level" %in% colnames(algemeen)) as.numeric(algemeen$confidence_level) else NA_real_
